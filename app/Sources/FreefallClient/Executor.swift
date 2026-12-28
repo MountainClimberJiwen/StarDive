@@ -539,7 +539,7 @@ public final class Executor {
             commandID == nil && afterClick == nil && targetApp != nil && linkedDisplay == nil && Self.isFolderGesture(cmd)) {
             return ExecOutcome(ok: false, error: "stale_target", via: "none")
         }
-        if let afterClick {
+        if let afterClick, !isWebApp(lastPID) {
             guard case .type(let text) = cmd, mode == .background, preferAX, held.isEmpty,
                   let binding, binding.id == afterClick, binding.target.pid == lastPID,
                   targetAlive(binding.target), matchesLiveOpen(binding.target.pid, commandID: commandID),
@@ -977,7 +977,7 @@ public final class Executor {
             releaseAll()
             return fail("off_target_window")
         }
-        if let selection, case .type(let text) = cmd {
+        if let selection, case .type(let text) = cmd, !isWebApp(pid) {
             return replaceSelection(selection, text: text, pid: pid, requested: nil, planned: planned)
         }
         if let folder {
@@ -1434,6 +1434,9 @@ public final class Executor {
 
     /// Insert text into the focused text element of the app.
     func axType(_ text: String, app: AXNode, planned: [OSEvent], expected: AXNode? = nil, bound: Bool = false) -> ExecOutcome? {
+        // Browsers arm omnibox navigation and page onChange from real key events,
+        // not from AX writes. Returning nil falls back to key events.
+        guard !isWebApp(app.pid) else { return nil }
         let focus = app.focused
         if let expected, focus.map({ CFEqual($0.element, expected.element) }) != true {
             return ExecOutcome(ok: false, error: "focus_unverified", via: "none")
@@ -1611,6 +1614,20 @@ public final class Executor {
         guard let id = Bundle(url: app)?.bundleIdentifier?.lowercased() else { return false }
         return NSWorkspace.shared.urlsForApplications(toOpen: url)
             .contains { Bundle(url: $0)?.bundleIdentifier?.lowercased() == id }
+    }
+    /// Bundle URL of the app owning `pid`. Overridable so offline tests can
+    /// exercise `isWebApp` without launching a browser.
+    var appBundleURL: (pid_t) -> URL? = { NSRunningApplication(processIdentifier: $0)?.bundleURL }
+
+    /// Browsers navigate and update their fields from real key events, not from
+    /// AX writes: an AX-written omnibox value never arms the browser's
+    /// autocomplete, so Return does not navigate (and an AX-written web input
+    /// never fires the page's onChange, so submit uses a stale value). Type into
+    /// a browser with key events instead of setting AX values.
+    func isWebApp(_ pid: pid_t?) -> Bool {
+        guard let pid, let bundleURL = appBundleURL(pid),
+              let http = URL(string: "https://example.com") else { return false }
+        return isBrowser(bundleURL, http)
     }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
 
