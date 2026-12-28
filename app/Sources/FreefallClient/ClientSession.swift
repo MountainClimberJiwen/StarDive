@@ -3308,6 +3308,17 @@ public final class ClientSession {
         }
         @Sendable func dispatch() {
             guard self.generation == ticket else { return }
+            // Objective window-list baseline for close-type actions only.
+            let windowPoint: CGPoint? = command.point.flatMap { p in
+                mapping.map { m in
+                    let g = m.toGlobal(Double(p.x), Double(p.y))
+                    return CGPoint(x: g.x, y: g.y)
+                }
+            }
+            let closeWatch: (before: WindowWatch.Snapshot, wait: TimeInterval)? =
+                WindowWatch.intent(command, cursor: windowPoint, own: backend.ownPID).map { wait in
+                    (WindowWatch.snapshot(excluding: backend.ownPID), wait)
+                }
             let wasApproved = preApproved != nil
             let approvedSnapshot = preApproved?.snapshot
             let process = preApproved?.recipient
@@ -3562,10 +3573,20 @@ public final class ClientSession {
                                       preDispatchCheck: preDispatchCheck)
                 }
             }
+            var proved = out
+            if let watch = closeWatch, proved.ok,
+               let effect = WindowWatch.verdict(
+                   before: watch.before,
+                   excluding: backend.ownPID,
+                   wait: watch.wait,
+                   isCurrent: { self.generation == ticket }
+               ) {
+                proved.observed["window_effect"] = effect
+            }
             let show = scoped != nil && command.isShow
             self.onMainIfCurrent(ticket) { session in
-                if out.ok, show { session.show(command, mapping: mapping, outcome: out) }
-                session.finish(cmd, out)
+                if proved.ok, show { session.show(command, mapping: mapping, outcome: proved) }
+                session.finish(cmd, proved)
             }
         }
         work.async { dispatch() }

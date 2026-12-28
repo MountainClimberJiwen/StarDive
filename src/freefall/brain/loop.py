@@ -1732,6 +1732,8 @@ class Brain:
                     self._finish_timing(timing)
                     return
         status = "ok" if res.error is None else f"error: {res.error}"
+        if res.error is None and getattr(res, "window_effect", None) in ("closed", "changed", "unchanged"):
+            status += ", window " + res.window_effect
         self.confirmed.append(f"{cmd.as_written} ({status})")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
